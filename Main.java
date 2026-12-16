@@ -74,7 +74,10 @@ public class Main extends Application {
         Button loadButton = new Button("Load");
         loadButton.setOnAction(event -> {
             String fileName = "assets/" + fileNameInput.getText();
-            loadedShapes.add(loadShape(fileName));
+            Shape shape = loadShape(fileName);
+            if (shape != null) {
+                loadedShapes.add(shape);
+            }
         });
         
         buttonContainer.getChildren().addAll(fileNameInput, loadButton, cubeButton, pyramidButton, sphereButton, torusButton, cylinderButton, clearButton);
