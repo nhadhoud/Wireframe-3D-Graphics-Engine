@@ -11,9 +11,8 @@ public class ObjFileLoader {
         File myObj = new File(fileName);
         Scanner myReader = new Scanner(myObj);
         while (myReader.hasNextLine()) {
-            String line = myReader.nextLine();
-            if (line.startsWith("v ")) {
-                String[] parts = line.split(" ");
+            String[] parts = myReader.nextLine().strip().split("\\s+");
+            if (parts[0].equals("v")) {
                 float[] vertex = new float[4]; //vertices include a w coordinate for projection
                 for (int i = 1; i < 4; i++) { //skip "v"
                     vertex[i - 1] = Float.parseFloat(parts[i]);
@@ -21,8 +20,7 @@ public class ObjFileLoader {
                 vertex[3] = 1f; // w coordinate
                 vertices.add(vertex);
             } 
-            else if (line.startsWith("f ")) {
-                String[] parts = line.split(" ");
+            else if (parts[0].equals("f")) {
                 int[] face = new int[parts.length - 1];
                 for (int i = 1; i < parts.length; i++) { //skip "f"
                     String[] vertexReferences = parts[i].split("/");

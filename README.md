@@ -29,7 +29,7 @@ java --module-path "$PATH_TO_FX" --add-modules javafx.controls -cp out Main
 ## Controls
 
 - Click **Cube**, **Pyramid**, **Sphere**, **Torus** or **Cylinder** to add a built-in shape.
-- Enter `suzanne.obj` or `teapot.obj` and click **Load**. For your own mesh, save it under `assets/` and enter its filename. The loader reads space-separated vertex and face records with positive vertex indices.
+- Enter `suzanne.obj` or `teapot.obj` and click **Load**. For your own mesh, save it under `assets/` and enter its filename. The loader reads vertex and face records with positive vertex indices, separated by spaces or tabs.
 - Drag on the canvas to rotate, scroll to zoom, and press **W**, **A**, **S** or **D** to move the shapes. Click **Clear** to remove them.
 
 ## Troubleshooting
