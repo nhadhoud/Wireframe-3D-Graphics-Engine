@@ -36,4 +36,5 @@ java --module-path "$PATH_TO_FX" --add-modules javafx.controls -cp out Main
 
 - If `javac` is not found, install the JDK (not just the runtime) and put its `bin` directory on your PATH.
 - If `javafx.controls` is not found, check that `PATH_TO_FX` points to the extracted SDK's `lib` directory.
+- If an OBJ is rejected as invalid, check that face indices are positive and refer to vertices in the file.
 - If a model cannot be found, launch from the repository root and check that the filename matches the file under `assets/`, including case and the `.obj` extension.
