@@ -1,134 +1,188 @@
 import javafx.application.Application;
-import javafx.event.ActionEvent;
-import javafx.event.EventHandler;
-import javafx.scene.input.MouseEvent;
-import javafx.scene.input.ScrollEvent;
-import javafx.scene.input.DragEvent;
-import javafx.scene.Scene;
-import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.canvas.Canvas;
-import javafx.scene.canvas.GraphicsContext;
-import javafx.scene.image.Image;
-import javafx.scene.control.TextField;
-import javafx.scene.control.Alert;
-import javafx.scene.control.Alert.AlertType;
-import javafx.animation.KeyFrame;
-import javafx.animation.Timeline;
 import javafx.geometry.Insets;
-import javafx.scene.control.Button;
+import javafx.geometry.Pos;
+import javafx.scene.Scene;
+import javafx.scene.canvas.Canvas;
+import javafx.scene.control.*;
+import javafx.scene.image.Image;
+import javafx.scene.layout.*;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
-import javafx.util.Duration;
-import java.io.FileNotFoundException;
-import java.util.ArrayList;
-
+import java.io.File;
+import java.io.IOException;
+import javafx.beans.binding.Bindings;
+import java.util.Locale;
 
 public class Main extends Application {
-    private static final int SCREEN_WIDTH = 1200;
-    private static final int SCREEN_HEIGHT = 600;
-    private float zoomAmount = 250;
-    private static final float ZOOM_SENSITIVITY = 0.5f;
-    private static final float DRAG_SENSITIVITY = 0.1f;
-    private float previousMouseX;
-    private float previousMouseY;
-    private float dragMouseX;
-    private float dragMouseY;
-    private ArrayList<Shape> defaultShapes = new ArrayList<>(); 
-    //large defaultShapes are not allowed perspective projection as obj file vectors are not guaranteed to be normalised
-    private ArrayList<Shape> loadedShapes = new ArrayList<>();
+    private final Canvas canvas = new Canvas(1200, 690);
+    private static final class Model {
+        private String name;
+        private final Shape shape;
 
-    public static void main(String[] args) {
-        launch(args);
+        Model(String name, Shape shape) {
+            this.name = name;
+            this.shape = shape;
+        }
+
+        Shape shape() { return shape; }
+        @Override public String toString() { return name; }
     }
+    private final ListView<Model> models = new ListView<>();
+    private static final int VISIBLE_ROWS = 12;
+    private final ChoiceBox<String> projection = new ChoiceBox<>();
+    private static final double FOV_DEGREES = 60;
+    private final ChoiceBox<String> mode = new ChoiceBox<>();
+    private final Rasterizer raster = new Rasterizer((int)canvas.getWidth(), (int)canvas.getHeight());
+    private static final String BACK = "Back-face culling";
+    private static final String HIDDEN = "Hidden-line removal";
+    private final Label status = new Label();
+    private boolean clearOnRelease;
+    private double previousX, previousY;
+    private float cameraX, cameraY, cameraZ, cameraYaw, cameraPitch;
+    private double zoom = 1;
+
+    public static void main(String[] args) { launch(args); }
 
     @Override
     public void start(Stage stage) {
-        Shape.setDefaultOriginX(SCREEN_WIDTH/2);
-        Shape.setDefaultOriginY(SCREEN_HEIGHT/2);
-        
-        BorderPane root = new BorderPane();
-        HBox buttonContainer = new HBox(10);
-        Canvas canvas = new Canvas(SCREEN_WIDTH, SCREEN_HEIGHT);
-        GraphicsContext gc = canvas.getGraphicsContext2D();
-        
-        Button cubeButton = new Button("Cube");
-        cubeButton.setOnAction(event -> {addCube();});
-        
-        Button pyramidButton = new Button("Pyramid");
-        pyramidButton.setOnAction(event -> {addPyramid();});
-        
-        Button sphereButton = new Button("Sphere");
-        sphereButton.setOnAction(event -> {addSphere();});
-        
-        Button torusButton = new Button("Torus");
-        torusButton.setOnAction(event -> {addTorus();});
-        
-        Button cylinderButton = new Button("Cylinder");
-        cylinderButton.setOnAction(event -> {addCylinder();});
-        
-        Button clearButton = new Button("Clear");
-        clearButton.setOnAction(event -> {clearShapes();});
-        
-        TextField fileNameInput = new TextField();
-        fileNameInput.setPromptText("Enter filename:");
-        
-        Button loadButton = new Button("Load");
-        loadButton.setOnAction(event -> {
-            String fileName = "assets/" + fileNameInput.getText();
-            Shape shape = loadShape(fileName);
-            if (shape != null) {
-                loadedShapes.add(shape);
+        Shape.setDefaultOriginX((float) canvas.getWidth() / 2);
+        Shape.setDefaultOriginY((float) canvas.getHeight() / 2);
+        HBox tools = new HBox(10);
+        tools.setAlignment(Pos.CENTER_LEFT);
+        tools.setPadding(new Insets(10));
+        for (String name : new String[]{"Cube", "Pyramid", "Sphere", "Torus", "Cylinder"}) {
+            Button button = new Button(name);
+            button.setOnAction(e -> addModel(new File("assets", name.toLowerCase(Locale.ROOT) + ".obj")));
+            tools.getChildren().add(button);
+        }
+        Button open = new Button("Open OBJ…");
+        open.setOnAction(e -> {
+            FileChooser chooser = new FileChooser();
+            chooser.setTitle("Open a Wavefront mesh");
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Wavefront OBJ", "*.obj", "*.OBJ"));
+            File assets = new File("assets");
+            if (assets.isDirectory()) chooser.setInitialDirectory(assets.getAbsoluteFile());
+            File file = chooser.showOpenDialog(stage);
+            if (file != null) addModel(file);
+        });
+        Button clear = new Button("Clear");
+        clear.setOnAction(e -> {
+            models.getItems().clear();
+            cameraX = cameraY = cameraZ = cameraYaw = cameraPitch = 0;
+            zoom = 1;
+            redraw();
+        });
+        projection.getItems().addAll("Perspective", "Orthographic");
+        projection.getSelectionModel().selectFirst();
+        projection.setOnAction(e -> redraw());
+        mode.getItems().addAll("Wireframe", BACK, HIDDEN);
+        mode.getSelectionModel().selectFirst();
+        mode.setOnAction(e -> redraw());
+        tools.getChildren().addAll(open, clear, new Separator(javafx.geometry.Orientation.VERTICAL),
+                projection, mode);
+        canvas.setOnScroll(e -> {
+            zoom = Math.clamp(zoom * Math.exp(e.getDeltaY() / 400), 0.1, 10);
+            redraw();
+        });
+        canvas.setOnMousePressed(e -> {
+            canvas.requestFocus();
+            if (e.isMiddleButtonDown() && e.getClickCount() == 2) {
+                zoom = 1;
+                redraw();
             }
+            clearOnRelease = false;
+            if (e.isPrimaryButtonDown()) {
+                Model hit = pick(e.getX(), e.getY());
+                if (hit == null) {
+                    clearOnRelease = true;
+                } else {
+                    selectModel(hit);
+                }
+            }
+            previousX = e.getX();
+            previousY = e.getY();
         });
-        
-        buttonContainer.getChildren().addAll(fileNameInput, loadButton, cubeButton, pyramidButton, sphereButton, torusButton, cylinderButton, clearButton);
-        buttonContainer.setPadding(new Insets(10, 10, 10, 10));
-        
-        
-        canvas.setOnScroll(event -> {
-            zoomAmount += (float) event.getDeltaY() * ZOOM_SENSITIVITY;
+        canvas.setOnMouseReleased(e -> {
+            if (clearOnRelease) models.getSelectionModel().clearSelection();
+            clearOnRelease = false;
         });
-        canvas.setOnMouseDragged(event -> {
-            dragMouseX += (float) (event.getX() - previousMouseX) * DRAG_SENSITIVITY;
-            dragMouseY += (float) (event.getY()- previousMouseY) * DRAG_SENSITIVITY;
-            previousMouseX = dragMouseX;
-            previousMouseY = dragMouseY;
+        canvas.setOnMouseDragged(e -> {
+            clearOnRelease = false;
+            float dx = (float) (e.getX() - previousX);
+            float dy = (float) (e.getY() - previousY);
+            Model selected = models.getSelectionModel().getSelectedItem();
+            if (e.isMiddleButtonDown()) {
+                cameraYaw = (cameraYaw + dx * 0.4f) % 360;
+                cameraPitch = Math.clamp(cameraPitch + dy * 0.4f, -89f, 89f);
+            } else if (selected != null && selected.shape().isVisible() && e.isSecondaryButtonDown()) {
+                selected.shape().turn(dx * 0.4f, dy * 0.4f);
+            } else if (selected != null && selected.shape().isVisible() && e.isPrimaryButtonDown()) {
+                moveInView(selected.shape(), dx, dy);
+            }
+            previousX = e.getX();
+            previousY = e.getY();
+            redraw();
         });
-        
-        root.setTop(buttonContainer);
-        root.setCenter(canvas);
-     
-        Timeline timeline = new Timeline(new KeyFrame(Duration.millis(10), event -> {
-            clearCanvas(gc);
-            renderShapes(gc);
-        }));
-        timeline.setCycleCount(Timeline.INDEFINITE); 
-        timeline.play();
+        status.setPadding(new Insets(6, 10, 8, 10));
+        TextField filename = new TextField();
+        filename.setPromptText("Filename in assets/");
+        Button load = new Button("Load");
+        load.setOnAction(e -> addModel(new File("assets", filename.getText().strip())));
+        filename.setOnAction(e -> load.fire());
+        HBox footer = new HBox(8, filename, load, status);
+        footer.setAlignment(Pos.CENTER_LEFT);
+        footer.setPadding(new Insets(4, 10, 8, 10));
+        ToggleButton objects = new ToggleButton();
+        objects.textProperty().bind(Bindings.size(models.getItems()).asString("Loaded objects (%d)"));
+        objects.disableProperty().bind(Bindings.isEmpty(models.getItems()));
+        objects.setSelected(true);
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        tools.getChildren().addAll(spacer, objects);
 
-        Scene scene = new Scene(root, SCREEN_WIDTH, SCREEN_HEIGHT);
-        scene.setOnKeyPressed(event -> {
-            float translationX = 0;
-            float translationY = 0;
-            switch (event.getCode()) {
-                //movement keys
-                case W: translationY = -20; break;
-                case S: translationY = 20; break;
-                case A: translationX = -20; break;
-                case D: translationX = 20; break;
-    
-            }
-            
-            for (Shape shape : defaultShapes) {
-                shape.setOriginX(shape.getOriginX() + translationX);
-                shape.setOriginY(shape.getOriginY() + translationY);
-            }
-            
-            for (Shape shape : loadedShapes) {
-                shape.setOriginX(shape.getOriginX() + translationX);
-                shape.setOriginY(shape.getOriginY() + translationY);
-            }
+        models.getSelectionModel().selectedItemProperty().addListener((obs, old, current) -> redraw());
+        models.setCellFactory(view -> new ModelCell());
+        models.setFixedCellSize(36);
+        models.prefHeightProperty().bind(Bindings.min(VISIBLE_ROWS, Bindings.size(models.getItems()))
+                .multiply(models.getFixedCellSize()).add(2));
+        models.setPrefWidth(274);
+        models.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        models.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        models.visibleProperty().bind(objects.selectedProperty().and(objects.disabledProperty().not()));
+        models.managedProperty().bind(models.visibleProperty());
+        models.setOnKeyPressed(e -> {
+            if (e.getTarget() instanceof TextInputControl) return;
+            if (e.getCode() == javafx.scene.input.KeyCode.DELETE)
+                unload(models.getSelectionModel().getSelectedItem());
         });
-        
+        // Overlay only the controls. Space between them belongs to the canvas.
+        tools.setPickOnBounds(false);
+        footer.setPickOnBounds(false);
+        spacer.setMouseTransparent(true);
+        status.setMouseTransparent(true);
+        tools.setMaxHeight(Region.USE_PREF_SIZE);
+        footer.setMaxHeight(Region.USE_PREF_SIZE);
+        StackPane viewport = new StackPane(canvas, tools, footer, models);
+        StackPane.setAlignment(tools, Pos.TOP_CENTER);
+        StackPane.setAlignment(footer, Pos.BOTTOM_LEFT);
+        StackPane.setAlignment(models, Pos.TOP_RIGHT);
+        StackPane.setMargin(models, new Insets(50, 10, 0, 0));
+        Scene scene = new Scene(viewport);
+        scene.setOnKeyPressed(e -> {
+            if (e.getTarget() instanceof TextInputControl || scene.getFocusOwner() instanceof TextInputControl) return;
+            int dx = 0, dy = 0;
+            switch (e.getCode()) {
+                case W -> dy = -20;
+                case S -> dy = 20;
+                case A -> dx = -20;
+                case D -> dx = 20;
+                default -> { return; }
+            }
+            moveInView(null, dx, dy);
+            e.consume();
+            redraw();
+        });
+        redraw();
         stage.setTitle("3D Graphics Engine");
         stage.getIcons().add(new Image("file:assets/cube.png"));
         stage.setScene(scene);
@@ -136,98 +190,221 @@ public class Main extends Application {
         stage.show();
     }
 
-    private void addCube() {
-        Shape cube = loadShape("assets/cube.obj");
-        if (cube != null) {
-            defaultShapes.add(cube);
+    private void selectModel(Model model) {
+        models.getSelectionModel().select(model);
+        // JavaFX scrollTo places the requested row at the top, even for a short list.
+        int lastPage = models.getItems().size() - VISIBLE_ROWS;
+        if (lastPage > 0) {
+            models.scrollTo(Math.min(models.getSelectionModel().getSelectedIndex(), lastPage));
         }
     }
-    
-    private void addPyramid() {
-        Shape pyramid = loadShape("assets/pyramid.obj");
-        if (pyramid != null) {
-            defaultShapes.add(pyramid);
+
+    // Undo camera pitch and yaw so dragging and panning follow the screen axes.
+    private void moveInView(Shape shape, float dx, float dy) {
+        double a = Math.toRadians(cameraYaw), b = Math.toRadians(cameraPitch);
+        double scale = shape == null ? 1 : shape.dragScale("Perspective".equals(projection.getValue()));
+        scale /= zoom;
+        double z = dy * Math.sin(b);
+        float worldX = (float) ((dx * Math.cos(a) - z * Math.sin(a)) * scale);
+        float worldY = (float) (dy * Math.cos(b) * scale);
+        float worldZ = (float) ((dx * Math.sin(a) + z * Math.cos(a)) * scale);
+        if (shape == null) {
+            cameraX += worldX;
+            cameraY += worldY;
+            cameraZ += worldZ;
+        } else {
+            shape.moveBy(worldX, worldY, worldZ);
         }
     }
-    
-    private void addSphere() {
-        Shape sphere = loadShape("assets/sphere.obj");
-        if (sphere != null) {
-            defaultShapes.add(sphere);
+
+    private Model pick(double x, double y) {
+        if (HIDDEN.equals(mode.getValue())) {
+            Shape nearest = raster.ownerAt((int)x, (int)y);
+            if (nearest != null) {
+                for (Model model : models.getItems()) if (model.shape() == nearest) return model;
+            }
         }
-    }
-    
-    private void addTorus() {
-        Shape torus = loadShape("assets/torus.obj");
-        if (torus != null) {
-            defaultShapes.add(torus);
-        }
-    }
-    
-    private void addCylinder() {
-        Shape cylinder = loadShape("assets/cylinder.obj");
-        if (cylinder != null) {
-            defaultShapes.add(cylinder);
-        }
-    }
-    
-    private void clearShapes() {
-        if (!defaultShapes.isEmpty()) {defaultShapes.clear();}
-        if (!loadedShapes.isEmpty()) {loadedShapes.clear();}
-        dragMouseX = 0;
-        dragMouseY = 0;
-        zoomAmount = 200;
-    }
-    
-    private void clearCanvas(GraphicsContext gc) {
-        gc.clearRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
-    }
-    
-    private Shape loadShape(String fileName) {
-        try {
-            return ObjFileLoader.loadShape(fileName);
-        } 
-        catch (FileNotFoundException e) {
-            showLoadError("File Not Found", "Error: The file '" + fileName + "' could not be found.");
-        }
-        catch (Exception e) {
-            String detail = e instanceof IllegalArgumentException && !(e instanceof NumberFormatException)
-                    ? " " + e.getMessage() : "";
-            showLoadError("Invalid OBJ", "Error: The file '" + fileName + "' is not a valid OBJ mesh." + detail);
+        // Keep a list-selected object draggable even when two meshes coincide.
+        Model selected = models.getSelectionModel().getSelectedItem();
+        if (selected != null && selected.shape().containsPoint(x, y, BACK.equals(mode.getValue()))) return selected;
+        for (Model model : models.getItems().reversed()) {
+            if (model != selected && model.shape().containsPoint(x, y, BACK.equals(mode.getValue()))) return model;
         }
         return null;
     }
 
-    private void showLoadError(String title, String message) {
-        Alert alert = new Alert(AlertType.ERROR);
-        alert.setTitle(title);
-        alert.setHeaderText(null);
-        alert.setContentText(message);
-        alert.showAndWait();
+    private void duplicate(Model source) {
+        if (source == null) return;
+        Shape copy = source.shape().copy();
+        moveInView(copy, 32, 24);
+        Model model = new Model(source.name, copy);
+        models.getItems().add(model);
+        selectModel(model);
+        redraw();
     }
-    
-    private void renderShapes(GraphicsContext gc) {
-        for (Shape shape : defaultShapes) {
-            shape.undoTransformations();
-            shape.scale(100,100,100);
-            shape.rotateOnX(dragMouseY);
-            shape.rotateOnY(dragMouseX);
-            shape.translate(SCREEN_WIDTH/2 - shape.getOriginX(), SCREEN_HEIGHT/2 - shape.getOriginY(), zoomAmount);
-            shape.perspective(0.1f, 1000f, 90f, (float) SCREEN_WIDTH/SCREEN_HEIGHT);
-            //shape.applyTransformations();
-            shape.draw(gc);
+
+    private void unload(Model model) {
+        if (model == null || !models.getItems().remove(model)) return;
+        if (models.getItems().size() == VISIBLE_ROWS) models.scrollTo(0);
+        redraw();
+    }
+
+    private final class ModelCell extends ListCell<Model> {
+        private final Label name = new Label();
+        private final TextField editor = new TextField();
+        private Model editingModel;
+        private final Button eye = new Button();
+        private final javafx.scene.shape.SVGPath eyeIcon = new javafx.scene.shape.SVGPath();
+        private final Button duplicateButton = new Button();
+        private final Button remove = new Button();
+        private final HBox row = new HBox(6, name, eye, duplicateButton, remove);
+
+        ModelCell() {
+            name.setMinWidth(0);
+            name.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(name, Priority.ALWAYS);
+            editor.setMinWidth(0);
+            editor.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(editor, Priority.ALWAYS);
+            name.setOnMouseClicked(e -> {
+                if (e.getClickCount() != 2 || e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
+                editingModel = getItem();
+                if (editingModel == null) return;
+                editor.setText(editingModel.name);
+                row.getChildren().set(0, editor);
+                editor.requestFocus();
+                editor.selectAll();
+                e.consume();
+            });
+            editor.setOnAction(e -> finishRename(true));
+            editor.setOnKeyPressed(e -> {
+                if (e.getCode() == javafx.scene.input.KeyCode.ESCAPE) {
+                    finishRename(false);
+                    e.consume();
+                }
+            });
+            editor.focusedProperty().addListener((obs, old, focused) -> {
+                if (!focused) finishRename(true);
+            });
+            eyeIcon.setFill(null);
+            eyeIcon.setStroke(javafx.scene.paint.Color.web("#30363D"));
+            eyeIcon.setStrokeWidth(1.4);
+            eyeIcon.setStrokeLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
+            eye.setGraphic(eyeIcon);
+            eye.setMinWidth(28);
+            eye.setOnAction(e -> {
+                Model model = getItem();
+                if (model == null) return;
+                model.shape().setVisible(!model.shape().isVisible());
+                updateEye(model);
+                redraw();
+            });
+            var icon = new javafx.scene.shape.SVGPath();
+            icon.setContent("M3 10 H1 V1 H10 V3 M5 5 H14 V14 H5 Z");
+            icon.setFill(null);
+            icon.setStroke(javafx.scene.paint.Color.web("#30363D"));
+            icon.setStrokeWidth(1.4);
+            duplicateButton.setGraphic(icon);
+            duplicateButton.setTooltip(new Tooltip("Duplicate"));
+            duplicateButton.setMinWidth(28);
+            duplicateButton.setOnAction(e -> duplicate(getItem()));
+            var closeIcon = new javafx.scene.shape.SVGPath();
+            closeIcon.setContent("M8 1 A7 7 0 1 1 8 15 A7 7 0 1 1 8 1 Z M5.5 5.5 L10.5 10.5 M10.5 5.5 L5.5 10.5");
+            closeIcon.setFill(null);
+            closeIcon.setStroke(javafx.scene.paint.Color.web("#30363D"));
+            closeIcon.setStrokeWidth(1.4);
+            closeIcon.setStrokeLineCap(javafx.scene.shape.StrokeLineCap.ROUND);
+            remove.setGraphic(closeIcon);
+            remove.setTooltip(new Tooltip("Unload"));
+            remove.setMinWidth(28);
+            remove.setOnAction(e -> unload(getItem()));
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.prefWidthProperty().bind(widthProperty().subtract(18));
+            setPadding(new Insets(2, 6, 2, 6));
         }
-            
-        for (Shape shape : loadedShapes) {
-            shape.undoTransformations();
-            //orthographic projection means zooming does not enlarge the shape
-            shape.scale(zoomAmount, zoomAmount, zoomAmount);
-            shape.rotateOnX(dragMouseY);
-            shape.rotateOnY(dragMouseX);
-            shape.translate(shape.getOriginX(), shape.getOriginY(), zoomAmount * 2);
-            //loaded defaultShapes orthographicly projected
-            shape.orthographic(-300, 300, -300, 300, 0.1f, 1000f);
-            shape.draw(gc);
+
+        private void finishRename(boolean commit) {
+            if (editingModel == null) return;
+            Model target = editingModel;
+            editingModel = null;
+            String text = editor.getText().strip();
+            if (commit && !text.isEmpty()) target.name = text;
+            row.getChildren().set(0, name);
+            if (target == getItem()) updateLabels(target);
         }
+
+        private void updateEye(Model model) {
+            boolean shown = model.shape().isVisible();
+            String action = shown ? "Hide" : "Show";
+            eyeIcon.setContent("M1 8 Q8 -2 15 8 Q8 18 1 8 Z "
+                    + (shown ? "M10 8 A2 2 0 1 1 6 8 A2 2 0 1 1 10 8" : "M2 2 L14 14"));
+            eye.setTooltip(new Tooltip(action));
+            eye.setAccessibleText(action + " " + model);
+            name.setOpacity(shown ? 1 : 0.6);
+        }
+
+        @Override protected void updateItem(Model model, boolean empty) {
+            if (editingModel != model || empty) finishRename(true);
+            super.updateItem(model, empty);
+            if (empty || model == null) {
+                setGraphic(null);
+                return;
+            }
+            updateLabels(model);
+            setGraphic(row);
+        }
+
+        private void updateLabels(Model model) {
+            updateEye(model);
+            name.setText(model.toString());
+            name.setTooltip(new Tooltip(model.toString()));
+            duplicateButton.setAccessibleText("Duplicate " + model);
+            remove.setAccessibleText("Unload " + model);
+        }
+    }
+
+    void addModel(File file) {
+        try {
+            Shape shape = ObjFileLoader.loadShape(file.getPath());
+            shape.moveBy(cameraX, cameraY, cameraZ);
+            Model model = new Model(file.getName(), shape);
+            models.getItems().add(model);
+            selectModel(model);
+            redraw();
+        } catch (IOException | IllegalArgumentException ex) {
+            Alert alert = new Alert(Alert.AlertType.ERROR, ex.getMessage());
+            alert.setHeaderText("Cannot open " + file.getName());
+            alert.showAndWait();
+        }
+    }
+
+    private void redraw() {
+        var gc = canvas.getGraphicsContext2D();
+        gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
+        boolean perspective = "Perspective".equals(projection.getValue());
+        boolean hidden = HIDDEN.equals(mode.getValue());
+        if (hidden) raster.clear();
+        for (Model model : models.getItems()) {
+            Shape shape = model.shape();
+            if (!shape.isVisible()) continue;
+            if (!shape.inFrustum(perspective, FOV_DEGREES, zoom, canvas.getWidth(), canvas.getHeight(),
+                    cameraX, cameraY, cameraZ, cameraYaw, cameraPitch)) continue;
+            shape.undoTransformations();
+            shape.applyRotation();
+            shape.rotateOnY(cameraYaw);
+            shape.rotateOnX(cameraPitch);
+            shape.project(perspective, FOV_DEGREES, zoom, canvas.getHeight());
+            if (hidden) shape.fillDepth(raster);
+        }
+        // Finish all depth writes before testing any edges, including other models.
+        int faces = 0;
+        for (Model model : models.getItems()) {
+            if (!model.shape().isVisible()) continue;
+            gc.setStroke(model == models.getSelectionModel().getSelectedItem()
+                    ? javafx.scene.paint.Color.DODGERBLUE : javafx.scene.paint.Color.BLACK);
+            faces += model.shape().draw(gc, BACK.equals(mode.getValue()), raster, hidden);
+        }
+        status.setText((models.getItems().isEmpty() ? "Choose a shape or open an OBJ" : "Faces processed: " + faces)
+                + "     •     Drag: move    •    Right-drag: rotate    •    Middle-drag: orbit    •    WASD: pan    •    Scroll: zoom");
     }
 }

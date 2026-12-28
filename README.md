@@ -1,40 +1,33 @@
 # Wireframe 3D Graphics Engine
 
-3D wireframe renderer in JavaFX with parallel vertex transformations. The built-in shapes use perspective projection; OBJ files loaded through the filename field use orthographic projection.
+A JavaFX wireframe viewer with parallel vertex transformations and live projection controls.
 
 ## Run
 
-Install a [JDK 21](https://adoptium.net/temurin/releases/?version=21) and download the [JavaFX 21 SDK](https://gluonhq.com/products/javafx/) for your OS and architecture. Unzip the SDK and point `PATH_TO_FX` at its `lib` directory. On Linux, JavaFX 21 also requires GTK 3 and a graphical session.
-
-Run these commands from the repository root, where `Main.java` and `assets/` are located.
-
-**Windows (PowerShell)**
+Install [JDK 21](https://adoptium.net/temurin/releases/?version=21) and unzip the [JavaFX 21 SDK](https://gluonhq.com/products/javafx/) for your platform. Run from the project root in PowerShell.
 
 ```powershell
-$env:PATH_TO_FX = "C:\path\to\javafx-sdk-21\lib"
-New-Item -ItemType Directory -Force out | Out-Null
-javac --module-path "$env:PATH_TO_FX" --add-modules javafx.controls -d out Main.java Shape.java ObjFileLoader.java
-java --module-path "$env:PATH_TO_FX" --add-modules javafx.controls -cp out Main
+$fx = 'C:\javafx-sdk-21.0.6\lib'
+javac --module-path "$fx" --add-modules javafx.controls -d out Main.java Shape.java ObjFileLoader.java Rasterizer.java
+java --module-path "$fx" --add-modules javafx.controls -cp out Main
 ```
 
-**Linux and macOS**
+On macOS or Linux, set `fx="/path/to/javafx-sdk/lib"` and reuse both commands.
 
-```sh
-export PATH_TO_FX="/path/to/javafx-sdk-21/lib"
-mkdir -p out
-javac --module-path "$PATH_TO_FX" --add-modules javafx.controls -d out Main.java Shape.java ObjFileLoader.java
-java --module-path "$PATH_TO_FX" --add-modules javafx.controls -cp out Main
-```
+## Explore a model
 
-## Controls
+Choose a built-in shape, click **Open OBJ** to browse, or type `suzanne.obj` in the filename box to load from `assets/`. Models are centered and scaled to fit.
 
-- Click **Cube**, **Pyramid**, **Sphere**, **Torus** or **Cylinder** to add a built-in shape.
-- Enter `suzanne.obj` or `teapot.obj` and click **Load**. For your own mesh, save it under `assets/` and enter its filename. The loader reads vertex and face records with positive vertex indices, separated by spaces or tabs.
-- Drag on the canvas to rotate, scroll to zoom, and press **W**, **A**, **S** or **D** to move the shapes. Click **Clear** to remove them.
+- Double-click a name in **Loaded objects** to rename that instance. Press **Enter** or click away to save, or **Esc** to cancel. The OBJ file stays unchanged.
+- Toggle **Loaded objects** to show or hide the list. Click the eye to hide a model or the crossed-out eye to restore it in place. Click the overlapping squares to duplicate a model. The selected copy starts slightly offset. Click the circular close icon beside a model to unload that copy, or select it and press **Delete**.
+- Click a model or select it in **Loaded objects** to highlight it in blue. Click empty space to deselect. **Left-drag** anywhere on the canvas to move it or **right-drag** to rotate it independently.
+- **Middle-drag** to orbit the camera around the scene, even without a selection. **WASD** pans the camera up, left, down and right. Scroll to magnify the view around its center. Double-click the middle button to restore 1×. **Clear** removes all models and resets the camera.
+- Switch between **Perspective** and **Orthographic**.
 
-## Troubleshooting
+## Rendering modes
 
-- If `javac` is not found, install the JDK (not just the runtime) and put its `bin` directory on your PATH.
-- If `javafx.controls` is not found, check that `PATH_TO_FX` points to the extracted SDK's `lib` directory.
-- If an OBJ is rejected as invalid, check that face indices are positive and refer to vertices in the file.
-- If a model cannot be found, launch from the repository root and check that the filename matches the file under `assets/`, including case and the `.obj` extension.
+- **Wireframe** draws every edge inside the viewport.
+- **Back-face culling** skips polygons facing away from the camera. Front faces use counterclockwise vertex order.
+- **Hidden-line removal** makes overlapping objects and complex meshes easier to read. A shared Z-buffer records the nearest surface at each pixel. The renderer skips any part of an edge behind that surface.
+
+All modes skip meshes outside the viewing frustum and clip lines to the canvas. Try rotating a cube, then switching modes without moving it.

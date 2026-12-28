@@ -1,54 +1,61 @@
-import java.io.File;
-import java.io.FileNotFoundException;
+import java.io.*;
 import java.util.ArrayList;
-import java.util.Scanner;
 
 public class ObjFileLoader {
-    public static Shape loadShape(String fileName) throws FileNotFoundException {
-        ArrayList<float[]> vertices = new ArrayList<>();
-        ArrayList<int[]> edges = new ArrayList<>();
-
-        File myObj = new File(fileName);
-        Scanner myReader = new Scanner(myObj);
-        while (myReader.hasNextLine()) {
-            String[] parts = myReader.nextLine().strip().split("\\s+");
-            if (parts[0].equals("v")) {
-                float[] vertex = new float[4]; //vertices include a w coordinate for projection
-                for (int i = 1; i < 4; i++) { //skip "v"
-                    vertex[i - 1] = Float.parseFloat(parts[i]);
-                }
-                vertex[3] = 1f; // w coordinate
-                vertices.add(vertex);
-            } 
-            else if (parts[0].equals("f")) {
-                int[] face = new int[parts.length - 1];
-                for (int i = 1; i < parts.length; i++) { //skip "f"
-                    String[] vertexReferences = parts[i].split("/");
-                    face[i - 1] = Integer.parseInt(vertexReferences[0]) - 1; //make 0 indexed
-                }
-                faceToEdges(face, edges);
-            }
-        }
-        myReader.close();
-
-        for (int[] edge : edges) {
-            for (int index : edge) {
-                if (index < 0 || index >= vertices.size()) {
-                    throw new IllegalArgumentException("Face uses an invalid vertex index.");
+    public static Shape loadShape(String fileName) throws IOException {
+        var vertices = new ArrayList<float[]>();
+        var faces = new ArrayList<int[]>();
+        double[] low = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE};
+        double[] high = {-Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
+        try (var reader = new BufferedReader(new FileReader(fileName))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                int comment = line.indexOf('#');
+                if (comment >= 0) line = line.substring(0, comment);
+                String[] parts = line.strip().split("\\s+");
+                if (parts[0].equals("v")) {
+                    if (parts.length < 4) throw new IllegalArgumentException("Incomplete vertex.");
+                    float[] v = {0, 0, 0, 1};
+                    for (int i = 0; i < 3; i++) {
+                        v[i] = Float.parseFloat(parts[i + 1]);
+                        if (!Float.isFinite(v[i])) throw new IllegalArgumentException("Invalid vertex.");
+                        low[i] = Math.min(low[i], v[i]);
+                        high[i] = Math.max(high[i], v[i]);
+                    }
+                    vertices.add(v);
+                } else if (parts[0].equals("f")) {
+                    if (parts.length < 4) throw new IllegalArgumentException("Incomplete face.");
+                    int[] face = new int[parts.length - 1];
+                    for (int i = 0; i < face.length; i++) {
+                        int index = Integer.parseInt(parts[i + 1].split("/", 2)[0]);
+                        face[i] = index < 0 ? vertices.size() + index : index - 1;
+                    }
+                    faces.add(face);
                 }
             }
         }
-
-        float[][] verticesArray = vertices.toArray(new float[0][]);
-        int[][] edgesArray = edges.toArray(new int[0][]);
-        return new Shape(verticesArray, edgesArray);
-    }
-
-    private static void faceToEdges(int[] face, ArrayList<int[]> edges) {
-        for (int i = 0; i < face.length; i++) {
-            int startVertexIndex = face[i];
-            int endVertexIndex = face[(i + 1) % face.length]; //faces store triangles so connect first to last
-            edges.add(new int[]{startVertexIndex, endVertexIndex});
+        if (faces.isEmpty()) throw new IllegalArgumentException("No faces found.");
+        for (int[] face : faces) {
+            for (int index : face) {
+                if (index < 0 || index >= vertices.size())
+                    throw new IllegalArgumentException("Invalid vertex index.");
+            }
         }
+        double[] center = new double[3];
+        for (int i = 0; i < 3; i++) center[i] = (low[i] + high[i]) / 2;
+        double radius = 0;
+        for (float[] v : vertices) {
+            double squared = 0;
+            for (int i = 0; i < 3; i++) {
+                double d = v[i] - center[i];
+                squared += d * d;
+            }
+            radius = Math.max(radius, Math.sqrt(squared));
+        }
+        if (radius == 0) throw new IllegalArgumentException("Mesh has no extent.");
+        for (float[] v : vertices) {
+            for (int i = 0; i < 3; i++) v[i] = (float) ((v[i] - center[i]) / radius);
+        }
+        return new Shape(vertices.toArray(float[][]::new), faces.toArray(int[][]::new));
     }
 }
