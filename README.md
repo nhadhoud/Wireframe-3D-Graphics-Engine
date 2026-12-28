@@ -4,7 +4,7 @@ A JavaFX wireframe viewer with parallel vertex transformations and live projecti
 
 ## Run
 
-Install [JDK 21](https://adoptium.net/temurin/releases/?version=21) and unzip the [JavaFX 21 SDK](https://gluonhq.com/products/javafx/) for your platform. Run from the project root in PowerShell.
+Install [JDK 21](https://adoptium.net/temurin/releases/?version=21) and unzip the [JavaFX 21 SDK](https://gluonhq.com/products/javafx/) for your platform. In PowerShell, run these commands from the project root. Replace the example SDK path with your own.
 
 ```powershell
 $fx = 'C:\javafx-sdk-21.0.6\lib'
@@ -16,13 +16,22 @@ On macOS or Linux, set `fx="/path/to/javafx-sdk/lib"` and reuse both commands.
 
 ## Explore a model
 
-Choose a built-in shape, click **Open OBJ** to browse, or type `suzanne.obj` in the filename box to load from `assets/`. Models are centered and scaled to fit.
+Choose **Cube**, **Pyramid**, **Sphere**, **Torus** or **Cylinder**, or click **Open OBJ…** to browse for a mesh. Switch between **Perspective** and **Orthographic** projection.
 
-- Double-click a name in **Loaded objects** to rename that instance. Press **Enter** or click away to save, or **Esc** to cancel. The OBJ file stays unchanged.
-- Toggle **Loaded objects** to show or hide the list. Click the eye to hide a model or the crossed-out eye to restore it in place. Click the overlapping squares to duplicate a model. The selected copy starts slightly offset. Click the circular close icon beside a model to unload that copy, or select it and press **Delete**.
-- Click a model or select it in **Loaded objects** to highlight it in blue. Click empty space to deselect. **Left-drag** anywhere on the canvas to move it or **right-drag** to rotate it independently.
-- **Middle-drag** to orbit the camera around the scene, even without a selection. **WASD** pans the camera up, left, down and right. Scroll to magnify the view around its center. Double-click the middle button to restore 1×. **Clear** removes all models and resets the camera.
-- Switch between **Perspective** and **Orthographic**.
+| Action | Control |
+| --- | --- |
+| Select or deselect | Click a model or its list entry to select it. Click empty canvas space to deselect. |
+| Move or rotate the selected model | Left-drag to move. Right-drag to rotate. |
+| Orbit or pan the camera | Middle-drag to orbit. Use **WASD** to pan. |
+| Zoom | Scroll to zoom. Double-click the middle mouse button to restore 1×. |
+| Reset the scene | **Clear** removes all models and resets the camera. |
+
+## Manage loaded objects
+
+**Show loaded objects** and **Hide loaded objects** toggle the list. The button appears only when a model is loaded.
+
+- Double-click a name to rename that copy. Press **Enter** or click away to save, or **Esc** to cancel. The OBJ file stays unchanged.
+- Click the eye to hide or show a model, the overlapping squares to duplicate it, or the circular close icon to unload it. **Delete** also unloads the selected row when the list has focus.
 
 ## Rendering modes
 
@@ -30,4 +39,4 @@ Choose a built-in shape, click **Open OBJ** to browse, or type `suzanne.obj` in 
 - **Back-face culling** skips polygons facing away from the camera. Front faces use counterclockwise vertex order.
 - **Hidden-line removal** makes overlapping objects and complex meshes easier to read. A shared Z-buffer records the nearest surface at each pixel. The renderer skips any part of an edge behind that surface.
 
-All modes skip meshes outside the viewing frustum and clip lines to the canvas. Try rotating a cube, then switching modes without moving it.
+All modes use frustum culling and clip lines to the canvas. Try rotating a cube, then switching modes without moving it.

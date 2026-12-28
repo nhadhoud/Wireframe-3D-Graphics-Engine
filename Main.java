@@ -133,8 +133,10 @@ public class Main extends Application {
         footer.setAlignment(Pos.CENTER_LEFT);
         footer.setPadding(new Insets(4, 10, 8, 10));
         ToggleButton objects = new ToggleButton();
-        objects.textProperty().bind(Bindings.size(models.getItems()).asString("Loaded objects (%d)"));
-        objects.disableProperty().bind(Bindings.isEmpty(models.getItems()));
+        objects.textProperty().bind(Bindings.when(objects.selectedProperty())
+                .then("Hide loaded objects").otherwise("Show loaded objects"));
+        objects.visibleProperty().bind(Bindings.isNotEmpty(models.getItems()));
+        objects.managedProperty().bind(objects.visibleProperty());
         objects.setSelected(true);
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -148,7 +150,7 @@ public class Main extends Application {
         models.setPrefWidth(274);
         models.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         models.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
-        models.visibleProperty().bind(objects.selectedProperty().and(objects.disabledProperty().not()));
+        models.visibleProperty().bind(objects.selectedProperty().and(objects.visibleProperty()));
         models.managedProperty().bind(models.visibleProperty());
         models.setOnKeyPressed(e -> {
             if (e.getTarget() instanceof TextInputControl) return;
