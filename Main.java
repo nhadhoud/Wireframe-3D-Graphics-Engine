@@ -19,6 +19,7 @@ import javafx.geometry.Insets;
 import javafx.scene.control.Button;
 import javafx.stage.Stage;
 import javafx.util.Duration;
+import java.io.FileNotFoundException;
 import java.util.ArrayList;
 
 
@@ -186,14 +187,23 @@ public class Main extends Application {
         try {
             return ObjFileLoader.loadShape(fileName);
         } 
-        catch (Exception e) {
-            Alert alert = new Alert(AlertType.ERROR);
-            alert.setTitle("File Not Found");
-            alert.setHeaderText(null);
-            alert.setContentText("Error: The file '" + fileName + "' could not be found.");
-            alert.showAndWait();
-            return null;
+        catch (FileNotFoundException e) {
+            showLoadError("File Not Found", "Error: The file '" + fileName + "' could not be found.");
         }
+        catch (Exception e) {
+            String detail = e instanceof IllegalArgumentException && !(e instanceof NumberFormatException)
+                    ? " " + e.getMessage() : "";
+            showLoadError("Invalid OBJ", "Error: The file '" + fileName + "' is not a valid OBJ mesh." + detail);
+        }
+        return null;
+    }
+
+    private void showLoadError(String title, String message) {
+        Alert alert = new Alert(AlertType.ERROR);
+        alert.setTitle(title);
+        alert.setHeaderText(null);
+        alert.setContentText(message);
+        alert.showAndWait();
     }
     
     private void renderShapes(GraphicsContext gc) {

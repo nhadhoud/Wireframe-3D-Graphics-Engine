@@ -31,6 +31,14 @@ public class ObjFileLoader {
         }
         myReader.close();
 
+        for (int[] edge : edges) {
+            for (int index : edge) {
+                if (index < 0 || index >= vertices.size()) {
+                    throw new IllegalArgumentException("Face uses an invalid vertex index.");
+                }
+            }
+        }
+
         float[][] verticesArray = vertices.toArray(new float[0][]);
         int[][] edgesArray = edges.toArray(new int[0][]);
         return new Shape(verticesArray, edgesArray);
