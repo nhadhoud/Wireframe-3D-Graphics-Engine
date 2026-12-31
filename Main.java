@@ -32,10 +32,14 @@ public class Main extends Application {
     private final ChoiceBox<String> projection = new ChoiceBox<>();
     private static final double FOV_DEGREES = 60;
     private final ChoiceBox<String> mode = new ChoiceBox<>();
+    private final Rasterizer.Shadows shadows = new Rasterizer.Shadows();
     private final Rasterizer raster = new Rasterizer((int)canvas.getWidth(), (int)canvas.getHeight());
+    private static final String FLAT = "Flat shading";
+    private double lightAzimuth = -35, lightElevation = 40;
     private static final String BACK = "Back-face culling";
     private static final String HIDDEN = "Hidden-line removal";
     private final Label status = new Label();
+    private final Label faceCount = new Label();
     private boolean clearOnRelease;
     private double previousX, previousY;
     private float cameraX, cameraY, cameraZ, cameraYaw, cameraPitch;
@@ -75,13 +79,22 @@ public class Main extends Application {
         projection.getItems().addAll("Perspective", "Orthographic");
         projection.getSelectionModel().selectFirst();
         projection.setOnAction(e -> redraw());
-        mode.getItems().addAll("Wireframe", BACK, HIDDEN);
+        mode.getItems().addAll("Wireframe", BACK, HIDDEN, FLAT);
         mode.getSelectionModel().selectFirst();
         mode.setOnAction(e -> redraw());
         tools.getChildren().addAll(open, clear, new Separator(javafx.geometry.Orientation.VERTICAL),
                 projection, mode);
         canvas.setOnScroll(e -> {
-            zoom = Math.clamp(zoom * Math.exp(e.getDeltaY() / 400), 0.1, 10);
+            if (e.isShiftDown()) {
+                Model selected = models.getSelectionModel().getSelectedItem();
+                if (selected == null || !selected.shape().isVisible()) return;
+                double delta = e.getDeltaY() != 0 ? e.getDeltaY() : e.getDeltaX();
+                Shape shape = selected.shape();
+                shape.setSize(shape.size() * Math.exp(delta / 400));
+            } else {
+                zoom = Math.clamp(zoom * Math.exp(e.getDeltaY() / 400), 0.1, 10);
+            }
+            e.consume();
             redraw();
         });
         canvas.setOnMousePressed(e -> {
@@ -91,7 +104,7 @@ public class Main extends Application {
                 redraw();
             }
             clearOnRelease = false;
-            if (e.isPrimaryButtonDown()) {
+            if (e.isPrimaryButtonDown() && !(e.isShiftDown() && FLAT.equals(mode.getValue()))) {
                 Model hit = pick(e.getX(), e.getY());
                 if (hit == null) {
                     clearOnRelease = true;
@@ -111,7 +124,10 @@ public class Main extends Application {
             float dx = (float) (e.getX() - previousX);
             float dy = (float) (e.getY() - previousY);
             Model selected = models.getSelectionModel().getSelectedItem();
-            if (e.isMiddleButtonDown()) {
+            if (FLAT.equals(mode.getValue()) && e.isShiftDown() && e.isPrimaryButtonDown()) {
+                lightAzimuth = (lightAzimuth + dx * 0.5) % 360;
+                lightElevation = Math.clamp(lightElevation - dy * 0.5, -90, 90);
+            } else if (e.isMiddleButtonDown()) {
                 cameraYaw = (cameraYaw + dx * 0.4f) % 360;
                 cameraPitch = Math.clamp(cameraPitch + dy * 0.4f, -89f, 89f);
             } else if (selected != null && selected.shape().isVisible() && e.isSecondaryButtonDown()) {
@@ -129,7 +145,22 @@ public class Main extends Application {
         Button load = new Button("Load");
         load.setOnAction(e -> addModel(new File("assets", filename.getText().strip())));
         filename.setOnAction(e -> load.fire());
-        HBox footer = new HBox(8, filename, load, status);
+        status.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(status, Priority.ALWAYS);
+        faceCount.setMinWidth(Region.USE_PREF_SIZE);
+        faceCount.setMouseTransparent(true);
+        Button controls = new Button("Show controls");
+        controls.setId("show-controls");
+        controls.setStyle("-fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
+        Stage guide = createControlsWindow(stage);
+        controls.setOnAction(e -> {
+            canvas.requestFocus();
+            guide.setIconified(false);
+            guide.show();
+            guide.toFront();
+            guide.requestFocus();
+        });
+        HBox footer = new HBox(8, filename, load, controls, status, faceCount);
         footer.setAlignment(Pos.CENTER_LEFT);
         footer.setPadding(new Insets(4, 10, 8, 10));
         ToggleButton objects = new ToggleButton();
@@ -192,6 +223,55 @@ public class Main extends Application {
         stage.show();
     }
 
+    private Stage createControlsWindow(Stage owner) {
+        Stage window = new Stage();
+        window.initOwner(owner);
+        window.setTitle("Graphics engine controls");
+        GridPane grid = new GridPane();
+        grid.setHgap(24);
+        grid.setVgap(7);
+        grid.setPadding(new Insets(16, 24, 22, 24));
+        String[][] entries = {
+            {"Objects"},
+            {"Click model or list row", "Select"},
+            {"Click empty space", "Deselect"},
+            {"Drag / Right drag", "Move / Rotate"},
+            {"Shift + scroll", "Scale"},
+            {"Camera and light"},
+            {"Middle drag", "Orbit"},
+            {"WASD", "Move camera"},
+            {"Scroll / Double middle click", "Zoom / Reset zoom"},
+            {"Shift + drag", "Move light in Flat shading"},
+            {"Loaded objects"},
+            {"Double-click name", "Rename · Enter saves · Esc cancels"},
+            {"Eye / Overlapping squares", "Show or hide / Duplicate"},
+            {"Close icon / Delete", "Unload"}
+        };
+        for (int i = 0; i < entries.length; i++) {
+            String[] item = entries[i];
+            Label key = new Label(item[0]);
+            if (item.length == 1) {
+                key.setStyle("-fx-font-size: 15px; -fx-font-weight: bold; -fx-padding: 6 0 1 0;");
+                grid.add(key, 0, i, 2, 1);
+            } else {
+                Label action = new Label(item[1]);
+                action.setWrapText(true);
+                action.setPrefWidth(230);
+                grid.addRow(i, key, action);
+            }
+        }
+        ScrollPane scroll = new ScrollPane(grid);
+        scroll.setFitToWidth(true);
+        scroll.setPrefViewportWidth(465);
+        scroll.setPrefViewportHeight(Math.min(425, javafx.stage.Screen.getPrimary().getVisualBounds().getHeight() * 0.8));
+        Scene scene = new Scene(scroll);
+        scene.setOnKeyPressed(e -> {
+            if (e.getCode() == javafx.scene.input.KeyCode.ESCAPE) window.hide();
+        });
+        window.setScene(scene);
+        return window;
+    }
+
     private void selectModel(Model model) {
         models.getSelectionModel().select(model);
         // JavaFX scrollTo places the requested row at the top, even for a short list.
@@ -220,7 +300,7 @@ public class Main extends Application {
     }
 
     private Model pick(double x, double y) {
-        if (HIDDEN.equals(mode.getValue())) {
+        if (HIDDEN.equals(mode.getValue()) || FLAT.equals(mode.getValue())) {
             Shape nearest = raster.ownerAt((int)x, (int)y);
             if (nearest != null) {
                 for (Model model : models.getItems()) if (model.shape() == nearest) return model;
@@ -385,28 +465,59 @@ public class Main extends Application {
         gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
         boolean perspective = "Perspective".equals(projection.getValue());
         boolean hidden = HIDDEN.equals(mode.getValue());
-        if (hidden) raster.clear();
+        boolean shaded = FLAT.equals(mode.getValue());
+        Shape.Light light = shaded ? Shape.Light.fromAngles(lightAzimuth, lightElevation) : null;
+        int faces = 0;
+        boolean castShadows = shaded && models.getItems().stream()
+                .filter(model -> model.shape().isVisible()).limit(2).count() == 2;
+        if (castShadows) {
+            double scale = canvas.getHeight() * 0.5 * zoom;
+            if (perspective) scale /= Math.tan(Math.toRadians(FOV_DEGREES / 2));
+            shadows.configure(light, perspective, scale);
+        }
+        if (shaded) raster.beginShading();
+        else if (hidden) raster.clear();
         for (Model model : models.getItems()) {
             Shape shape = model.shape();
             if (!shape.isVisible()) continue;
-            if (!shape.inFrustum(perspective, FOV_DEGREES, zoom, canvas.getWidth(), canvas.getHeight(),
-                    cameraX, cameraY, cameraZ, cameraYaw, cameraPitch)) continue;
+            boolean onScreen = shape.inFrustum(perspective, FOV_DEGREES, zoom, canvas.getWidth(), canvas.getHeight(),
+                    cameraX, cameraY, cameraZ, cameraYaw, cameraPitch);
+            // A caster outside the camera view can still shadow a visible surface.
+            if (!onScreen && !castShadows) continue;
             shape.undoTransformations();
             shape.applyRotation();
             shape.rotateOnY(cameraYaw);
             shape.rotateOnX(cameraPitch);
-            shape.project(perspective, FOV_DEGREES, zoom, canvas.getHeight());
+            if (castShadows) shape.prepareShadow(shadows);
+            if (!onScreen) continue;
+            shape.project(perspective, FOV_DEGREES, zoom, canvas.getHeight(), light,
+                    model == models.getSelectionModel().getSelectedItem());
+            if (shaded) faces += shape.fillShaded(raster);
             if (hidden) shape.fillDepth(raster);
         }
         // Finish all depth writes before testing any edges, including other models.
-        int faces = 0;
-        for (Model model : models.getItems()) {
+        if (castShadows) {
+            Model active = models.getSelectionModel().getSelectedItem();
+            for (Model model : models.getItems()) {
+                if (model.shape().isVisible())
+                    model.shape().castShadow(shadows, raster, active == null ? null : active.shape());
+            }
+        }
+        if (shaded) raster.present(gc);
+        else for (Model model : models.getItems()) {
             if (!model.shape().isVisible()) continue;
             gc.setStroke(model == models.getSelectionModel().getSelectedItem()
                     ? javafx.scene.paint.Color.DODGERBLUE : javafx.scene.paint.Color.BLACK);
             faces += model.shape().draw(gc, BACK.equals(mode.getValue()), raster, hidden);
         }
-        status.setText((models.getItems().isEmpty() ? "Choose a shape or open an OBJ" : "Faces processed: " + faces)
-                + "     •     Drag: move    •    Right-drag: rotate    •    Middle-drag: orbit    •    WASD: pan    •    Scroll: zoom");
+        Model activeModel = models.getSelectionModel().getSelectedItem();
+        faceCount.setText(models.getItems().isEmpty() ? "" : "Faces processed: " + faces);
+        if (activeModel != null && activeModel.shape().isVisible()) {
+            status.setText("Drag: move   •   Right click drag: rotate   •   Shift+scroll wheel: scale ("
+                    + Math.round(activeModel.shape().size() * 100) + "%)");
+        } else {
+            status.setText("Click on object to select   •   Scroll wheel: zoom   •   WASD: move camera   •   Middle drag: orbit"
+                    + (shaded ? "   •   Shift+drag: move light source" : ""));
+        }
     }
 }

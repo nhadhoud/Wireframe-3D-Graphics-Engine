@@ -2,6 +2,8 @@
 
 A JavaFX wireframe viewer with parallel vertex transformations and live projection controls.
 
+![Flat shading and cast shadows on six models in the JavaFX viewer](assets/flat-shading.jpg)
+
 ## Run
 
 Install [JDK 21](https://adoptium.net/temurin/releases/?version=21) and unzip the [JavaFX 21 SDK](https://gluonhq.com/products/javafx/) for your platform. In PowerShell, run these commands from the project root. Replace the example SDK path with your own.
@@ -16,14 +18,17 @@ On macOS or Linux, set `fx="/path/to/javafx-sdk/lib"` and reuse both commands.
 
 ## Explore a model
 
+Click **Show controls** to open a shortcut guide in a separate window.
+
 Choose **Cube**, **Pyramid**, **Sphere**, **Torus** or **Cylinder**, or click **Open OBJ…** to browse for a mesh. Switch between **Perspective** and **Orthographic** projection.
 
 | Action | Control |
 | --- | --- |
 | Select or deselect | Click a model or its list entry to select it. Click empty canvas space to deselect. |
-| Move or rotate the selected model | Left-drag to move. Right-drag to rotate. |
-| Orbit or pan the camera | Middle-drag to orbit. Use **WASD** to pan. |
-| Zoom | Scroll to zoom. Double-click the middle mouse button to restore 1×. |
+| Move or rotate the selected model | Drag to move. Hold the right mouse button and drag to rotate. |
+| Orbit or move the camera | Hold the middle mouse button and drag to orbit. Use **WASD** to move the camera. |
+| Scale selected model | **Shift+scroll wheel** over the canvas (10%–500%). |
+| Zoom | Use the scroll wheel to zoom. Double-click the middle mouse button to restore 1×. |
 | Reset the scene | **Clear** removes all models and resets the camera. |
 
 ## Manage loaded objects
@@ -38,5 +43,6 @@ Choose **Cube**, **Pyramid**, **Sphere**, **Torus** or **Cylinder**, or click **
 - **Wireframe** draws every edge inside the viewport.
 - **Back-face culling** skips polygons facing away from the camera. Front faces use counterclockwise vertex order.
 - **Hidden-line removal** makes overlapping objects and complex meshes easier to read. A shared Z-buffer records the nearest surface at each pixel. The renderer skips any part of an edge behind that surface.
+- **Flat shading** fills each face with one color. Ambient light keeps shaded faces visible. A directional light brightens faces pointing toward it. Visible models cast shadows on other models. **Shift+drag** to move the light source.
 
-All modes use frustum culling and clip lines to the canvas. Try rotating a cube, then switching modes without moving it.
+Frustum culling skips off-screen models during camera rendering. They can still cast shadows. Wireframe edges are clipped to the canvas. Try rotating a cube, then switching modes without moving it.

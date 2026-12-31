@@ -8,6 +8,10 @@ public class Shape {
     private static float defaultOriginX;
     private static float defaultOriginY;
     private float yaw, pitch;
+    private double size = 1;
+
+    double size() { return size; }
+    void setSize(double value) { size = Math.clamp(value, 0.1, 5.0); }
     private float originX; // position on screen
     private float originY, originZ;
     
@@ -26,6 +30,7 @@ public class Shape {
         copy.originX = originX;
         copy.originY = originY;
         copy.originZ = originZ;
+        copy.size = size;
         copy.pitch = pitch;
         copy.yaw = yaw;
         copy.viewZ = viewZ;
@@ -71,9 +76,9 @@ public class Shape {
         double distance = perspective ? 3 - viewZ : 3;
         double rx = perspective ? Math.hypot(scale, width / 2) : scale;
         double ry = perspective ? Math.hypot(scale, height / 2) : scale;
-        inView = (!perspective || viewZ - 1 < NEAR_Z)
-                && Math.abs(viewX * scale) <= width / 2 * distance + rx + 3
-                && Math.abs(viewY * scale) <= height / 2 * distance + ry + 3;
+        inView = (!perspective || viewZ - size < NEAR_Z)
+                && Math.abs(viewX * scale) <= width / 2 * distance + rx * size + 3
+                && Math.abs(viewY * scale) <= height / 2 * distance + ry * size + 3;
         return inView;
     }
 
@@ -87,16 +92,59 @@ public class Shape {
         originZ += z;
     }
 
+    // Unit vector pointing from the surface toward the light in camera space.
+    record Light(double x, double y, double z) {
+        static Light fromAngles(double azimuth, double elevation) {
+            double a = Math.toRadians(azimuth), e = Math.toRadians(elevation);
+            return new Light(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
+        }
+
+        int shade(float[][] vertices, int[] face, boolean selected) {
+            // Newell's method uses all polygon edges, including for non-triangular OBJ faces.
+            double nx = 0, ny = 0, nz = 0;
+            float[] a = vertices[face[face.length - 1]];
+            for (int index : face) {
+                float[] b = vertices[index];
+                nx += (a[1] - b[1]) * (a[2] + b[2]);
+                ny += (a[2] - b[2]) * (a[0] + b[0]);
+                nz += (a[0] - b[0]) * (a[1] + b[1]);
+                a = b;
+            }
+            double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+            double diffuse = length == 0 ? 0 : Math.clamp((nx*x + ny*y + nz*z) / length, 0, 1);
+            return color(selected, diffuse);
+        }
+
+        static int color(boolean selected, double diffuse) {
+            double brightness = 0.24 + 0.76 * diffuse;
+            int red = (int)((selected ? 60 : 190) * brightness);
+            int green = (int)((selected ? 170 : 205) * brightness);
+            int blue = (int)((selected ? 255 : 221) * brightness);
+            return 0xff000000 | (red << 16) | (green << 8) | blue;
+        }
+    }
+
+    private int[] faceColors = new int[0];
+
     void project(boolean perspective, double fov, double zoom, double height) {
+        project(perspective, fov, zoom, height, null, false);
+    }
+
+    void project(boolean perspective, double fov, double zoom, double height, Light light, boolean selected) {
         double scale = height * 0.5 * zoom;
         if (perspective) scale /= Math.tan(Math.toRadians(fov / 2));
         visibleFaces = FACES;
         for (float[] v : transformedVertices) {
-            v[0] += viewX;
-            v[1] += viewY;
-            v[2] += viewZ;
+            v[0] = (float)(v[0] * size + viewX);
+            v[1] = (float)(v[1] * size + viewY);
+            v[2] = (float)(v[2] * size + viewZ);
         }
-        if (perspective && viewZ + 1 >= NEAR_Z) clipNear();
+        if (perspective && viewZ + size >= NEAR_Z) clipNear();
+        if (light != null) {
+            if (faceColors.length < visibleFaces.length) faceColors = new int[visibleFaces.length];
+            for (int i = 0; i < visibleFaces.length; i++)
+                faceColors[i] = light.shade(transformedVertices, visibleFaces[i], selected);
+        }
         for (float[] v : transformedVertices) {
             if (perspective && v[2] > NEAR_Z) continue;
             double factor = scale / (perspective ? 3 - v[2] : 3);
@@ -168,6 +216,24 @@ public class Shape {
             if (inside) return true;
         }
         return false;
+    }
+
+    // Keep a light-space copy before projection and near-plane clipping.
+    private float[][] lightVertices;
+    void prepareShadow(Rasterizer.Shadows shadows) {
+        if (lightVertices == null) lightVertices = new float[VERTICES.length][3];
+        for (int i = 0; i < transformedVertices.length; i++)
+            shadows.project(transformedVertices[i], lightVertices[i]);
+    }
+
+    void castShadow(Rasterizer.Shadows shadows, Rasterizer target, Shape selected) {
+        shadows.cast(this, lightVertices, FACES, viewX, viewY, viewZ, target, selected);
+    }
+
+    int fillShaded(Rasterizer raster) {
+        for (int i = 0; i < visibleFaces.length; i++)
+            raster.fill(this, transformedVertices, visibleFaces[i], faceColors[i]);
+        return visibleFaces.length;
     }
 
     void fillDepth(Rasterizer raster) {
