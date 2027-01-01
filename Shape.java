@@ -99,7 +99,7 @@ public class Shape {
             return new Light(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
         }
 
-        int shade(float[][] vertices, int[] face, boolean selected) {
+        static double[] normal(float[][] vertices, int[] face) {
             // Newell's method uses all polygon edges, including for non-triangular OBJ faces.
             double nx = 0, ny = 0, nz = 0;
             float[] a = vertices[face[face.length - 1]];
@@ -111,7 +111,13 @@ public class Shape {
                 a = b;
             }
             double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
-            double diffuse = length == 0 ? 0 : Math.clamp((nx*x + ny*y + nz*z) / length, 0, 1);
+            if (length == 0) return new double[3];
+            return new double[]{nx / length, ny / length, nz / length};
+        }
+
+        int shade(float[][] vertices, int[] face, boolean selected) {
+            double[] n = normal(vertices, face);
+            double diffuse = Math.clamp(n[0]*x + n[1]*y + n[2]*z, 0, 1);
             return color(selected, diffuse);
         }
 
@@ -124,13 +130,58 @@ public class Shape {
         }
     }
 
+    int vertexCount() { return VERTICES.length; }
+
+    // Smooth neighboring faces up to a 60 degree crease. Each corner keeps
+    // its own normal so sharp rims and cube edges remain sharp.
+    private double[][][] corners;
+    private void buildNormals(boolean perspective) {
+        int count = visibleFaces.length;
+        double[][] normals = new double[count][];
+        int[] degree = new int[transformedVertices.length];
+        for (int i = 0; i < count; i++) {
+            normals[i] = Light.normal(transformedVertices, visibleFaces[i]);
+            for (int v : visibleFaces[i]) degree[v]++;
+        }
+        int[][] neighbors = new int[degree.length][];
+        for (int v = 0; v < degree.length; v++) neighbors[v] = new int[degree[v]];
+        for (int i = 0; i < count; i++)
+            for (int v : visibleFaces[i]) neighbors[v][--degree[v]] = i;
+        corners = new double[count][][];
+        for (int i = 0; i < count; i++) {
+            int[] face = visibleFaces[i];
+            double[] n = normals[i];
+            corners[i] = new double[face.length][3];
+            for (int j = 0; j < face.length; j++) {
+                int v = face[j];
+                double[] sum = corners[i][j];
+                for (int neighbor : neighbors[v]) {
+                    double[] m = normals[neighbor];
+                    if (n[0]*m[0] + n[1]*m[1] + n[2]*m[2] >= 0.5)
+                        for (int k = 0; k < 3; k++) sum[k] += m[k];
+                }
+                double length = Math.sqrt(sum[0]*sum[0] + sum[1]*sum[1] + sum[2]*sum[2]);
+                // Perspective-correct interpolation. The common reciprocal
+                // depth cancels when the pixel normal is normalized.
+                if (perspective) length *= 3 - transformedVertices[v][2];
+                if (length > 0) for (int k = 0; k < 3; k++) sum[k] /= length;
+            }
+        }
+    }
+
+    int fillPhong(Rasterizer raster, Rasterizer.Phong shader) {
+        for (int i = 0; i < visibleFaces.length; i++)
+            raster.fill(this, transformedVertices, visibleFaces[i], 0, corners[i], shader);
+        return visibleFaces.length;
+    }
+
     private int[] faceColors = new int[0];
 
     void project(boolean perspective, double fov, double zoom, double height) {
-        project(perspective, fov, zoom, height, null, false);
+        project(perspective, fov, zoom, height, null, false, false);
     }
 
-    void project(boolean perspective, double fov, double zoom, double height, Light light, boolean selected) {
+    void project(boolean perspective, double fov, double zoom, double height, Light light, boolean selected, boolean phong) {
         double scale = height * 0.5 * zoom;
         if (perspective) scale /= Math.tan(Math.toRadians(fov / 2));
         visibleFaces = FACES;
@@ -140,7 +191,8 @@ public class Shape {
             v[2] = (float)(v[2] * size + viewZ);
         }
         if (perspective && viewZ + size >= NEAR_Z) clipNear();
-        if (light != null) {
+        if (phong) buildNormals(perspective);
+        else if (light != null) {
             if (faceColors.length < visibleFaces.length) faceColors = new int[visibleFaces.length];
             for (int i = 0; i < visibleFaces.length; i++)
                 faceColors[i] = light.shade(transformedVertices, visibleFaces[i], selected);

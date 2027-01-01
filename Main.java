@@ -34,6 +34,11 @@ public class Main extends Application {
     private final ChoiceBox<String> mode = new ChoiceBox<>();
     private final Rasterizer.Shadows shadows = new Rasterizer.Shadows();
     private final Rasterizer raster = new Rasterizer((int)canvas.getWidth(), (int)canvas.getHeight());
+    private static final String PHONG = "Phong shading";
+    private final ToggleButton profile = new ToggleButton("Profiler");
+    private final Label stats = new Label();
+    private final double[] samples = new double[60];
+    private int sampleCount, sampleIndex;
     private static final String FLAT = "Flat shading";
     private double lightAzimuth = -35, lightElevation = 40;
     private static final String BACK = "Back-face culling";
@@ -78,12 +83,18 @@ public class Main extends Application {
         });
         projection.getItems().addAll("Perspective", "Orthographic");
         projection.getSelectionModel().selectFirst();
-        projection.setOnAction(e -> redraw());
-        mode.getItems().addAll("Wireframe", BACK, HIDDEN, FLAT);
+        projection.setOnAction(e -> resetProfile());
+        mode.getItems().addAll("Wireframe", BACK, HIDDEN, FLAT, PHONG);
         mode.getSelectionModel().selectFirst();
-        mode.setOnAction(e -> redraw());
+        mode.setOnAction(e -> resetProfile());
+        profile.setOnAction(e -> resetProfile());
+        stats.visibleProperty().bind(profile.selectedProperty());
+        stats.managedProperty().bind(stats.visibleProperty());
+        stats.setMouseTransparent(true);
+        stats.setStyle("-fx-background-color: rgba(18,29,43,0.91); -fx-text-fill: white;"
+                + "-fx-font-family: Consolas; -fx-font-size: 13px; -fx-padding: 12; -fx-background-radius: 6;");
         tools.getChildren().addAll(open, clear, new Separator(javafx.geometry.Orientation.VERTICAL),
-                projection, mode);
+                projection, mode, profile);
         canvas.setOnScroll(e -> {
             if (e.isShiftDown()) {
                 Model selected = models.getSelectionModel().getSelectedItem();
@@ -104,7 +115,7 @@ public class Main extends Application {
                 redraw();
             }
             clearOnRelease = false;
-            if (e.isPrimaryButtonDown() && !(e.isShiftDown() && FLAT.equals(mode.getValue()))) {
+            if (e.isPrimaryButtonDown() && !(e.isShiftDown() && isShaded())) {
                 Model hit = pick(e.getX(), e.getY());
                 if (hit == null) {
                     clearOnRelease = true;
@@ -124,7 +135,7 @@ public class Main extends Application {
             float dx = (float) (e.getX() - previousX);
             float dy = (float) (e.getY() - previousY);
             Model selected = models.getSelectionModel().getSelectedItem();
-            if (FLAT.equals(mode.getValue()) && e.isShiftDown() && e.isPrimaryButtonDown()) {
+            if (isShaded() && e.isShiftDown() && e.isPrimaryButtonDown()) {
                 lightAzimuth = (lightAzimuth + dx * 0.5) % 360;
                 lightElevation = Math.clamp(lightElevation - dy * 0.5, -90, 90);
             } else if (e.isMiddleButtonDown()) {
@@ -195,7 +206,9 @@ public class Main extends Application {
         status.setMouseTransparent(true);
         tools.setMaxHeight(Region.USE_PREF_SIZE);
         footer.setMaxHeight(Region.USE_PREF_SIZE);
-        StackPane viewport = new StackPane(canvas, tools, footer, models);
+        StackPane viewport = new StackPane(canvas, tools, footer, models, stats);
+        StackPane.setAlignment(stats, Pos.TOP_LEFT);
+        StackPane.setMargin(stats, new Insets(52, 0, 0, 10));
         StackPane.setAlignment(tools, Pos.TOP_CENTER);
         StackPane.setAlignment(footer, Pos.BOTTOM_LEFT);
         StackPane.setAlignment(models, Pos.TOP_RIGHT);
@@ -241,7 +254,7 @@ public class Main extends Application {
             {"Middle drag", "Orbit"},
             {"WASD", "Move camera"},
             {"Scroll / Double middle click", "Zoom / Reset zoom"},
-            {"Shift + drag", "Move light in Flat shading"},
+            {"Shift + drag", "Move light in Flat or Phong shading"},
             {"Loaded objects"},
             {"Double-click name", "Rename · Enter saves · Esc cancels"},
             {"Eye / Overlapping squares", "Show or hide / Duplicate"},
@@ -300,7 +313,7 @@ public class Main extends Application {
     }
 
     private Model pick(double x, double y) {
-        if (HIDDEN.equals(mode.getValue()) || FLAT.equals(mode.getValue())) {
+        if (HIDDEN.equals(mode.getValue()) || isShaded()) {
             Shape nearest = raster.ownerAt((int)x, (int)y);
             if (nearest != null) {
                 for (Model model : models.getItems()) if (model.shape() == nearest) return model;
@@ -460,41 +473,89 @@ public class Main extends Application {
         }
     }
 
+    private boolean isShaded() {
+        return FLAT.equals(mode.getValue()) || PHONG.equals(mode.getValue());
+    }
+
+    private void resetProfile() {
+        sampleCount = sampleIndex = 0;
+        redraw();
+    }
+
+    private void updateProfile(long start, long geometry, long shadowTime, int vertices,
+                               int faces, int culled, int visible, int pixels) {
+        long elapsed = System.nanoTime() - start;
+        samples[sampleIndex] = elapsed / 1e6;
+        sampleIndex = (sampleIndex + 1) % samples.length;
+        sampleCount = Math.min(samples.length, sampleCount + 1);
+        double sum = 0, peak = 0;
+        for (int i = 0; i < sampleCount; i++) {
+            sum += samples[i];
+            peak = Math.max(peak, samples[i]);
+        }
+        stats.setText(String.format(Locale.ROOT,
+                "RENDER PROFILER    %7.2f ms%n" +
+                "Mean %6.2f   Peak %6.2f ms%n" +
+                "Last %d redraws%n%n" +
+                "Geometry          %8.2f ms%n" +
+                "Draw + transfer   %8.2f ms%n" +
+                "Shadows           %8.2f ms%n%n" +
+                "Camera culled     %7d / %d%n" +
+                "Vertices          %,11d%n" +
+                "Faces             %,11d%n" +
+                "Shaded samples    %,11d",
+                elapsed / 1e6, sum / sampleCount, peak, sampleCount, geometry / 1e6,
+                (elapsed - geometry - shadowTime) / 1e6, shadowTime / 1e6,
+                culled, visible, vertices, faces, pixels));
+    }
+
     private void redraw() {
+        boolean measure = profile.isSelected();
+        long start = measure ? System.nanoTime() : 0, geometry = 0;
+        int vertices = 0, visible = 0, culled = 0;
         var gc = canvas.getGraphicsContext2D();
         gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
         boolean perspective = "Perspective".equals(projection.getValue());
         boolean hidden = HIDDEN.equals(mode.getValue());
-        boolean shaded = FLAT.equals(mode.getValue());
+        boolean shaded = isShaded();
+        boolean phong = PHONG.equals(mode.getValue());
         Shape.Light light = shaded ? Shape.Light.fromAngles(lightAzimuth, lightElevation) : null;
         int faces = 0;
         boolean castShadows = shaded && models.getItems().stream()
                 .filter(model -> model.shape().isVisible()).limit(2).count() == 2;
-        if (castShadows) {
-            double scale = canvas.getHeight() * 0.5 * zoom;
-            if (perspective) scale /= Math.tan(Math.toRadians(FOV_DEGREES / 2));
-            shadows.configure(light, perspective, scale);
-        }
+        double scale = canvas.getHeight() * 0.5 * zoom;
+        if (perspective) scale /= Math.tan(Math.toRadians(FOV_DEGREES / 2));
+        if (castShadows) shadows.configure(light, perspective, scale);
         if (shaded) raster.beginShading();
         else if (hidden) raster.clear();
         for (Model model : models.getItems()) {
             Shape shape = model.shape();
             if (!shape.isVisible()) continue;
+            visible++;
+            long before = measure ? System.nanoTime() : 0;
             boolean onScreen = shape.inFrustum(perspective, FOV_DEGREES, zoom, canvas.getWidth(), canvas.getHeight(),
                     cameraX, cameraY, cameraZ, cameraYaw, cameraPitch);
             // A caster outside the camera view can still shadow a visible surface.
-            if (!onScreen && !castShadows) continue;
+            if (!onScreen) culled++;
+            if (!onScreen && !castShadows) {
+                if (measure) geometry += System.nanoTime() - before;
+                continue;
+            }
+            vertices += shape.vertexCount();
             shape.undoTransformations();
             shape.applyRotation();
             shape.rotateOnY(cameraYaw);
             shape.rotateOnX(cameraPitch);
             if (castShadows) shape.prepareShadow(shadows);
+            boolean selected = model == models.getSelectionModel().getSelectedItem();
+            if (onScreen) shape.project(perspective, FOV_DEGREES, zoom, canvas.getHeight(), light, selected, phong);
+            if (measure) geometry += System.nanoTime() - before;
             if (!onScreen) continue;
-            shape.project(perspective, FOV_DEGREES, zoom, canvas.getHeight(), light,
-                    model == models.getSelectionModel().getSelectedItem());
-            if (shaded) faces += shape.fillShaded(raster);
+            if (phong) faces += shape.fillPhong(raster, new Rasterizer.Phong(light, selected, perspective, scale));
+            else if (shaded) faces += shape.fillShaded(raster);
             if (hidden) shape.fillDepth(raster);
         }
+        long shadowStart = measure && castShadows ? System.nanoTime() : 0;
         // Finish all depth writes before testing any edges, including other models.
         if (castShadows) {
             Model active = models.getSelectionModel().getSelectedItem();
@@ -503,6 +564,7 @@ public class Main extends Application {
                     model.shape().castShadow(shadows, raster, active == null ? null : active.shape());
             }
         }
+        long shadowTime = measure && castShadows ? System.nanoTime() - shadowStart : 0;
         if (shaded) raster.present(gc);
         else for (Model model : models.getItems()) {
             if (!model.shape().isVisible()) continue;
@@ -510,6 +572,7 @@ public class Main extends Application {
                     ? javafx.scene.paint.Color.DODGERBLUE : javafx.scene.paint.Color.BLACK);
             faces += model.shape().draw(gc, BACK.equals(mode.getValue()), raster, hidden);
         }
+        if (measure) updateProfile(start, geometry, shadowTime, vertices, faces, culled, visible, shaded ? raster.shadedSamples : 0);
         Model activeModel = models.getSelectionModel().getSelectedItem();
         faceCount.setText(models.getItems().isEmpty() ? "" : "Faces processed: " + faces);
         if (activeModel != null && activeModel.shape().isVisible()) {

@@ -44,5 +44,10 @@ Choose **Cube**, **Pyramid**, **Sphere**, **Torus** or **Cylinder**, or click **
 - **Back-face culling** skips polygons facing away from the camera. Front faces use counterclockwise vertex order.
 - **Hidden-line removal** makes overlapping objects and complex meshes easier to read. A shared Z-buffer records the nearest surface at each pixel. The renderer skips any part of an edge behind that surface.
 - **Flat shading** fills each face with one color. Ambient light keeps shaded faces visible. A directional light brightens faces pointing toward it. Visible models cast shadows on other models. **Shift+drag** to move the light source.
+- **Phong shading** smooths normals across neighboring faces and computes diffuse light and glossy highlights per pixel. **Shift+drag** moves the light. Both shaded modes support cast shadows.
+
+## Profiler
+
+Click **Profiler** to see CPU time per redraw, geometry and shadow costs, camera culling, transformed vertices, faces and shaded samples. The mean and peak cover up to 60 redraws and reset when you change projection or rendering mode. The viewer redraws on input. Timings exclude final screen presentation.
 
 Frustum culling skips off-screen models during camera rendering. They can still cast shadows. Wireframe edges are clipped to the canvas. Try rotating a cube, then switching modes without moving it.

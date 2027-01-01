@@ -7,6 +7,8 @@ final class Rasterizer {
     private final float[] depth;
     private final int[] pixels;
     private final Shape[] owners;
+    private double[][] hits = new double[8][3];
+    int shadedSamples;
     private double[] xs = new double[8], zs = new double[8];
 
     Rasterizer(int width, int height) {
@@ -25,6 +27,7 @@ final class Rasterizer {
 
     void beginShading() {
         clear();
+        shadedSamples = 0;
         Arrays.fill(pixels, 0);
     }
 
@@ -44,7 +47,36 @@ final class Rasterizer {
     }
 
     void fill(Shape owner, float[][] vertices, int[] face, int color) {
+        fill(owner, vertices, face, color, null, null);
+    }
+
+    record Phong(Shape.Light light, boolean selected, boolean perspective, double focalLength) {
+        int shade(double nx, double ny, double nz, double px, double py) {
+            double length = Math.sqrt(nx*nx + ny*ny + nz*nz);
+            if (length < 1e-12) return Shape.Light.color(selected, 0);
+            nx /= length;
+            ny /= length;
+            nz /= length;
+            double diffuse = nx*light.x() + ny*light.y() + nz*light.z();
+            if (diffuse <= 0) return Shape.Light.color(selected, 0);
+            double rx = 2*diffuse*nx - light.x();
+            double ry = 2*diffuse*ny - light.y();
+            double rz = 2*diffuse*nz - light.z();
+            double reflection = perspective
+                    ? (-px*rx + py*ry + focalLength*rz) / Math.sqrt(px*px + py*py + focalLength*focalLength)
+                    : rz;
+            int highlight = (int)(155 * Math.pow(Math.clamp(reflection, 0, 1), 40));
+            int base = Shape.Light.color(selected, Math.min(1, diffuse));
+            int r = Math.min(255, ((base >> 16) & 255) + highlight);
+            int g = Math.min(255, ((base >> 8) & 255) + highlight);
+            int b = Math.min(255, (base & 255) + highlight);
+            return 0xff000000 | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    void fill(Shape owner, float[][] vertices, int[] face, int color, double[][] normals, Phong shader) {
         if (face.length > xs.length) {
+            hits = new double[face.length][3];
             xs = new double[face.length];
             zs = new double[face.length];
         }
@@ -58,8 +90,8 @@ final class Rasterizer {
             double row = y + 0.5;
             int n = 0;
             float[] a = vertices[face[face.length - 1]];
-            for (int index : face) {
-                float[] b = vertices[index];
+            for (int corner = 0; corner < face.length; corner++) {
+                float[] b = vertices[face[corner]];
                 if ((a[1] > row) != (b[1] > row)) {
                     double t = (row - a[1]) / (b[1] - a[1]);
                     double x = a[0] + t * (b[0] - a[0]);
@@ -67,7 +99,14 @@ final class Rasterizer {
                     while (j > 0 && xs[j - 1] > x) {
                         xs[j] = xs[j - 1];
                         zs[j] = zs[j - 1];
+                        if (shader != null) System.arraycopy(hits[j - 1], 0, hits[j], 0, 3);
                         j--;
+                    }
+                    if (shader != null) {
+                        double[] start = normals[corner == 0 ? face.length - 1 : corner - 1];
+                        double[] endNormal = normals[corner];
+                        for (int k = 0; k < 3; k++)
+                            hits[j][k] = start[k] + t * (endNormal[k] - start[k]);
                     }
                     xs[j] = x;
                     zs[j] = a[2] + t * (b[2] - a[2]);
@@ -85,7 +124,17 @@ final class Rasterizer {
                     if (z >= depth[at]) {
                         depth[at] = (float)z;
                         owners[at] = owner;
-                        if (color != 0) pixels[at] = color;
+                        if (shader != null) {
+                            double t = (x + 0.5 - xs[i]) / (xs[i + 1] - xs[i]);
+                            double[] aN = hits[i], bN = hits[i + 1];
+                            pixels[at] = shader.shade(aN[0] + t*(bN[0]-aN[0]),
+                                    aN[1] + t*(bN[1]-aN[1]), aN[2] + t*(bN[2]-aN[2]),
+                                    x + 0.5 - width/2.0, y + 0.5 - height/2.0);
+                            shadedSamples++;
+                        } else if (color != 0) {
+                            pixels[at] = color;
+                            shadedSamples++;
+                        }
                     }
                 }
             }
